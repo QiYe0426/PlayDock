@@ -250,9 +250,17 @@ internal sealed partial class Shell {
         AssertNewBatch(before);
         if(VisibleRepos().Any(id=>!id.StartsWith("Random/")))throw new Exception("discovery used old seeds");
         var middle=VisibleRepos();
+        var oldest=previousFeatured.Lifetime.Token;
+        var pictures=featured.Images;
+        var poster=featured[0].Poster;
         await LoadNextPage();
         AssertNewBatch(middle);
+        if(!oldest.IsCancellationRequested||previousFeatured.Images!=pictures||featured.Images==pictures)
+            throw new Exception("did not evict only the unreachable batch");
+        var discarded=featured.Lifetime.Token;
         Click("PreviousBatch");
+        if(!discarded.IsCancellationRequested||featured.Images!=pictures||featured[0].Poster!=poster||poster==null)
+            throw new Exception("return did not retain the original batch image tasks");
         if(!middle.SequenceEqual(VisibleRepos())||back.IsEnabled)throw new Exception("one-level back changed order or remained enabled");
         await LoadNextPage();
         AssertNewBatch(middle);
@@ -478,6 +486,75 @@ internal sealed partial class Shell {
            !File.Exists(ui.Locate(ui.bundled))||!File.Exists(ui.Locate(older)))
             throw new Exception("remove only the current installed version");
     }
+    sealed class FakeLauncher : HttpMessageHandler {
+        internal int checks,downloads;
+        internal readonly TaskCompletionSource<bool> started=new TaskCompletionSource<bool>();
+        internal readonly string tag="v"+new Version(LauncherVersion.Major,LauncherVersion.Minor,LauncherVersion.Build+1);
+        internal bool hold;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token){
+            const string releases="https://github.com/QiYe0426/PlayDock/releases/";
+            const string file="PlayDock-Windows-x64.zip";
+            if(request.RequestUri.Host=="api.github.com"){
+                Interlocked.Increment(ref checks);
+                var data=new {
+                    tag_name=tag,draft=false,prerelease=false,html_url=releases+"tag/"+tag,
+                    body="## 更新内容\n\n- **找游戏**  切换标签后可直接查看缓存的封面和图标。\n- **启动器**  启动时检查新版，确认后才下载并重启。\n- **更新说明**  可在更新前查看本次改动。\n\n## 安装说明\n忽略其余章节",
+                    assets=new[]{new{name=file,size=38731091,state="uploaded",digest="sha256:"+new string('a',64),
+                        browser_download_url=releases+"download/"+tag+"/"+file}}
+                };
+                started.SetResult(true);
+                return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(new JavaScriptSerializer().Serialize(data))};
+            }
+            Interlocked.Increment(ref downloads);
+            await Task.Delay(hold?Timeout.Infinite:1,token);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+    async Task CheckLauncherPrompt(string root){
+        var handler=new FakeLauncher();
+        using(var http=new HttpClient(handler)){
+            launcherUpdates=new LauncherUpdate(http);
+            OpenLookup(null);
+            var check=CheckLauncherUpdate(windowLifetime.Token);
+            await handler.started.Task;
+            await Task.Delay(40);
+            if(mode!="add"||handler.downloads!=0||check.IsCompleted)throw new Exception("update interrupted existing dialog");
+            Dismiss();
+            await check;
+            string body=Find<TextBlock>("ReleaseBody").Text;
+            if(mode!="launcher"||handler.checks!=1||handler.downloads!=0||!body.Contains("确认后才下载")||
+               body.Contains("**")||body.Contains("忽略")||!Find<TextBlock>("Hint").Text.Contains(handler.tag)||
+               (string)Btn("Confirm").Content!="立即更新"||(string)Btn("Cancel").Content!="暂不更新")
+                throw new Exception("launcher version and changes not presented before download");
+            Snapshot(Path.Combine(root,"launcher-update.png"),1100,700);
+            Click("Cancel");
+            if(mode!=null||handler.downloads!=0)throw new Exception("later triggered download");
+            Navigate(Page.Settings);
+            Click("ResumeLauncherUpdate");
+            await Accept();
+            if(busy||mode!="launcher"||handler.downloads!=1||Find<TextBlock>("Warning").Text=="")
+                throw new Exception("failed update cannot retry");
+            Click("ClosePane");
+            Click("ResumeLauncherUpdate");
+            handler.hold=true;
+            var transfer=Accept();
+            if(!busy||handler.downloads!=2)throw new Exception("download did not start");
+            Click("Cancel");
+            await transfer;
+            if(mode!=null||busy)throw new Exception("download cancellation left the launcher blocked");
+            launcherOffer=new LauncherOffer(launcherOffer.Version,38731091,new string('b',64),
+                String.Join("\n",Enumerable.Repeat("- 本次更新说明 <TextBlock/>",40)));
+            Click("ResumeLauncherUpdate");
+            Snapshot(Path.Combine(root,"launcher-long.png"),760,548);
+            if(Find<ScrollViewer>("ReleaseScroll").ScrollableHeight<=0||Bounds(Btn("Confirm")).Bottom>548||
+               !Find<TextBlock>("ReleaseBody").Text.Contains("<TextBlock/>")||ReleaseNotes(" ")!="此版本未附更新说明。")
+                throw new Exception("long release notes obscured actions or were parsed as markup");
+            Click("Cancel");
+            OpenLookup(null);
+            if(Find<Border>("LauncherChanges").Visibility!=Visibility.Collapsed)throw new Exception("release notes leaked into another dialog");
+            Dismiss();
+        }
+    }
     static void RunTests(string root){
         var transport=new FakeStore();
         var library=new GameLibrary(root,new HttpClient(transport));
@@ -496,6 +573,7 @@ internal sealed partial class Shell {
         Exception error=null;
         Dispatcher.CurrentDispatcher.BeginInvoke(new Action(async delegate{
             try{
+                await TestWindow(Path.Combine(root,"Upgrade"),library).CheckLauncherPrompt(root);
                 var home=TestWindow(dir,library);
                 await home.CheckHover(root);
                 await home.CheckRotation(root);

@@ -90,7 +90,7 @@ internal sealed partial class Shell {
     async void OnFirstRender(object sender,EventArgs e) {
         win.ContentRendered-=OnFirstRender;
         var token=windowLifetime.Token;
-        try{await Task.WhenAll(CheckLibrary(token),RefreshLibraryArt(token));}
+        try{await Task.WhenAll(CheckLauncherUpdate(token),CheckLibrary(token),RefreshLibraryArt(token));}
         catch(OperationCanceledException){}
     }
     async Task CheckLibrary(CancellationToken ct) {

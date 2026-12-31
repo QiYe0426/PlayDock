@@ -160,7 +160,7 @@ namespace PlayDock
                 using (var request = new HttpRequestMessage(HttpMethod.Get, CheckUrl(url, api)))
                 {
                     int epoch = Volatile.Read(ref quotaEpoch);
-                    request.Headers.UserAgent.ParseAdd("PlayDock/1.0.16");
+                    request.Headers.UserAgent.ParseAdd("PlayDock/1.1.0");
                     request.Headers.Accept.ParseAdd(api ? "application/vnd.github+json"
                         : kind == Request.Download ? "application/octet-stream" : "text/html");
                     if (kind != Request.Download) request.Headers.AcceptEncoding.ParseAdd("gzip");

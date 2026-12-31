@@ -31,17 +31,21 @@ internal sealed class Artwork {
     }){Timeout=TimeSpan.FromSeconds(6),MaxResponseContentBufferSize=MaxBytes};
     readonly HttpClient http;
     readonly string cache;
-    readonly SemaphoreSlim workers=new SemaphoreSlim(4);
+    readonly SemaphoreSlim workers;
     readonly SemaphoreSlim iconReaders=new SemaphoreSlim(3);
     readonly SemaphoreSlim[] gates=Enumerable.Range(0,32).Select(i=>new SemaphoreSlim(1)).ToArray();
     readonly Dictionary<string,Tuple<DateTime,ImageSource>> recent=
         new Dictionary<string,Tuple<DateTime,ImageSource>>(StringComparer.OrdinalIgnoreCase);
 
     internal Artwork(string data) : this(data,Client){}
-    internal Artwork(string data,HttpClient client) {
+    internal Artwork(string data,HttpClient client) : this(data,client,new SemaphoreSlim(4)){}
+    Artwork(string data,HttpClient client,SemaphoreSlim workers) {
+        this.workers=workers;
         http=client;
         if(!String.IsNullOrEmpty(data))cache=Path.Combine(data,"Artwork");
     }
+    // Share the download budget. Browsing pages own all of their image data in memory.
+    internal Artwork ForPage(){return new Artwork(null,http,workers);}
     internal Task<ImageSource> Icon(string repo,string webUrl,string localExe,CancellationToken ct) {
         return Load(repo,webUrl,localExe,false,ct);
     }

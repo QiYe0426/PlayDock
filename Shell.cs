@@ -22,7 +22,7 @@ using Path = System.IO.Path;
 
 [assembly: AssemblyProduct("PlayDock")]
 [assembly: AssemblyTitle("PlayDock")]
-[assembly: AssemblyVersion("1.0.16.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace PlayDock {
 internal sealed partial class Shell {
@@ -113,6 +113,7 @@ internal sealed partial class Shell {
         ConnectDiscovery();
         ConnectSettings();
         ConnectPlay();
+        ConnectLauncherUpdate();
         Btn("Find").Click+=async (s,e)=>await Fetch();
         Btn("Confirm").Click+=async (s,e)=>await Accept();
         Btn("Cancel").Click+=(s,e)=>Dismiss();
@@ -137,6 +138,7 @@ internal sealed partial class Shell {
             }
         };
         win.Closing+=(s,e)=>{
+            if(installingLauncher){e.Cancel=true;return;}
             if(busy){task.Cancel();e.Cancel=true;Text("Warning","正在结束操作，请稍后再关闭。");}
             else StopDiscovery();
         };
@@ -309,6 +311,7 @@ internal sealed partial class Shell {
         }
     }
     void BeginPane(string title,string hint) {
+        Show("LauncherChanges",false);
         Show("Hint",!String.IsNullOrEmpty(hint));Show("RenameLabel",false);Show("PickEntry",false);
         Show("UninstallPanel",false);Show("PaneContent",true);
         Find<TextBlock>("Note").SetResourceReference(TextBlock.ForegroundProperty,"fg");
@@ -327,6 +330,7 @@ internal sealed partial class Shell {
         release=null;pending=null;
     }
     void Dismiss() {
+        if(installingLauncher)return;
         if (busy) { task.Cancel();return; }
         if(mode=="uninstall"){
             mode="manage";Show("UninstallPanel",false);Show("PaneContent",true);
@@ -407,6 +411,7 @@ internal sealed partial class Shell {
     }
     async Task Accept() {
         if(busy)return;
+        if(mode=="launcher"){await InstallLauncherUpdate();return;}
         if(mode=="uninstall"){await Uninstall();return;}
         if(mode=="web"){var address=web;var target=pending;Dismiss();if(Open(address,null))await CheckWebLaunch(target);return;}
         if(mode=="upgrade"){var offer=release;Dismiss();ShowInstall(offer);return;}
@@ -556,6 +561,7 @@ internal sealed partial class Shell {
             RunTests(args[0]);
             return 0;
 #else
+            if(LauncherInstaller.RunHelper(args))return 0;
             string id;
             using(var user=System.Security.Principal.WindowsIdentity.GetCurrent())id=user.User.Value;
             return SingleInstance.Run(@"Local\PlayDock.QiYe0426."+id,()=>new Shell(dir,Library.Store).win);
@@ -564,7 +570,8 @@ internal sealed partial class Shell {
 #if QA
             File.WriteAllText(Path.Combine(args[0],"error.txt"),e.ToString());
 #else
-            MessageBox.Show(e.Message,"无法打开 PlayDock",MessageBoxButton.OK,MessageBoxImage.Warning);
+            // Let the waiting updater restore the previous version before displaying any error.
+            if(!LauncherInstaller.IsRestart(args))MessageBox.Show(e.Message,"无法打开 PlayDock",MessageBoxButton.OK,MessageBoxImage.Warning);
 #endif
             return 1;
         }

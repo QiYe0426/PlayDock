@@ -71,7 +71,7 @@ public sealed class CoverGrid : Panel {
 internal sealed partial class Shell {
     readonly Task<GameArt> bundledArt=Art.Bundle;
     bool gridMode=true;
-    readonly List<Result> featured=new List<Result>();
+    readonly GameBatch featured=new GameBatch();
     Featured.Rotation rotation;
     CancellationTokenSource changingGames;
     string discoveryMessage="";
@@ -86,7 +86,12 @@ internal sealed partial class Shell {
         Find<Image>("ShelfLight").Source=Glass.Shelf;
         rotation=new Featured.Rotation(data);
         win.Loaded+=FirstDiscovery;
-        win.Closed+=(s,e)=>CancelLoad(ref changingGames);
+        win.Closed+=(s,e)=>{
+            CancelLoad(ref changingGames);
+            featured.Discard();previousFeatured.Discard();
+            results.Discard();previousResults.Discard();
+            games.ItemsSource=null;
+        };
         foreach(var hit in rotation.Initial())featured.Add(new Result{Hit=hit});
         Btn("GridView").Click+=(s,e)=>SetGalleryView(true);
         Btn("ListView").Click+=(s,e)=>SetGalleryView(false);
@@ -139,42 +144,60 @@ internal sealed partial class Shell {
         Find<ScrollViewer>("Scroller").ScrollToHome();
         LoadPictures(games.Items.Cast<Row>());
     }
-    async void LoadPictures(IEnumerable<Row> rows){
-        CancelLoad(ref pictures);
-        var owner=pictures=new CancellationTokenSource();
-        try {
-            await Task.WhenAll(rows.Select(row=>LoadPicture(row,owner.Token)));
-        } finally {
-            // A queued image may still register the token while a view change
-            // cancels it. Dispose only once all thumbnail tasks have finished.
-            if(pictures==owner)pictures=null;
-            owner.Dispose();
+    // Moving a batch into history transfers its in-flight requests too.
+    sealed class GameBatch : List<Result> {
+        internal Artwork Images;
+        internal CancellationTokenSource Lifetime;
+        internal void TakeFrom(GameBatch from){
+            Discard();
+            AddRange(from);
+            Images=from.Images;Lifetime=from.Lifetime;
+            from.Clear();from.Images=null;from.Lifetime=null;
+        }
+        internal void Discard(){
+            var source=Lifetime;
+            Lifetime=null;Images=null;
+            if(source!=null){
+                source.Cancel();
+                var pending=this.SelectMany(r=>new[]{r.Poster,r.Icon}).Where(t=>t!=null&&!t.IsCompleted).ToArray();
+                if(pending.Length==0)source.Dispose();
+                else Task.WhenAll(pending).ContinueWith(t=>source.Dispose(),TaskScheduler.Default);
+            }
+            Clear();
         }
     }
-    async Task LoadPicture(Row row,CancellationToken token) {
-        if(token.IsCancellationRequested)return;
-        if(row.Rumble){
-            var art=await bundledArt;
-            if(!token.IsCancellationRequested)row.Poster=art.Cover;
-            return;
+
+    void LoadPictures(IEnumerable<Row> rows){
+        var batch=page==Page.Home?featured:results;
+        if(batch.Count==0)return;
+        if(batch.Images==null){
+            batch.Images=artwork.ForPage();
+            batch.Lifetime=new CancellationTokenSource();
         }
-        // Temporary startup cards must not race the installed artwork refresh.
-        if(row.Local!=null&&page==Page.Home){
-            try{
-                if(gridMode)row.Poster=(await artwork.InstalledArt(row.Repo,token)).Cover;
-                if(!row.HasPoster)row.Icon=await artwork.InstalledIcon(row.Repo,()=>GameFile(row.Local),token);
-            }catch(OperationCanceledException){}
-            return;
-        }
-        if(!gridMode){await LoadIcon(row,token);return;}
-        if(row.HasPoster)return;
+        foreach(var row in rows)LoadPicture(row,batch.Images,batch.Lifetime.Token,gridMode);
+    }
+    async Task<ImageSource> ReadPoster(Row row,Artwork images,CancellationToken token){
+        if(row.Rumble)return (await bundledArt).Cover;
+        if(row.Local!=null)return (await artwork.InstalledArt(row.Repo,token)).Cover;
+        return await images.Cover(row.Repo,row.Match.Hit.WebUrl,null,token);
+    }
+    async void LoadPicture(Row row,Artwork images,CancellationToken token,bool grid) {
+        var result=row.Match;
+        if(result==null)return;
         try{
-            var hit=row.Match==null?null:row.Match.Hit;
-            var repoId=row.Local!=null?row.Local.Repo:hit.Repo;
-            var poster=await artwork.Cover(repoId,hit==null?null:hit.WebUrl,null,token);
-            if(token.IsCancellationRequested)return;
-            if(poster==null)await LoadIcon(row,token);
-            else row.Poster=poster;
+            if(grid){
+                var poster=await (result.Poster??(result.Poster=ReadPoster(row,images,token)));
+                if(token.IsCancellationRequested)return;
+                if(poster!=null){row.Poster=poster;return;}
+            }
+            if(row.Rumble||row.HasIcon||token.IsCancellationRequested)return;
+            if(result.Icon==null){
+                result.Icon=row.Local!=null
+                    ?artwork.InstalledIcon(row.Repo,()=>GameFile(row.Local),token)
+                    :images.Icon(row.Repo,result.Hit.WebUrl,null,token);
+            }
+            var icon=await result.Icon;
+            if(!token.IsCancellationRequested)row.Icon=icon;
         }catch(OperationCanceledException){}
     }
 }

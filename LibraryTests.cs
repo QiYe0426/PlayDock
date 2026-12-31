@@ -35,7 +35,7 @@ namespace PlayDock
                 ct.ThrowIfCancellationRequested();
                 if (request.Method != HttpMethod.Get || request.Headers.UserAgent.Count == 0 || Responses.Count == 0)
                     throw new Exception("Unexpected HTTP request: " + request.RequestUri);
-                if (request.Headers.UserAgent.ToString() != "PlayDock/1.0.16") throw new Exception("wrong user agent");
+                if (request.Headers.UserAgent.ToString() != "PlayDock/1.1.0") throw new Exception("wrong user agent");
                 if (request.Headers.Authorization != null &&
                     (request.RequestUri.GetLeftPart(UriPartial.Authority) != "https://api.github.com"
                     || !request.Headers.Accept.ToString().Contains("application/vnd.github+json")))

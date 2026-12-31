@@ -13,7 +13,6 @@ internal sealed partial class Shell {
     ListBox shelfList;
     TextBox filterBox;
     readonly Artwork artwork;
-    CancellationTokenSource pictures;
     void ConnectShelf(){
         shelfList=Find<ListBox>("ShelfList");
         filterBox=Find<TextBox>("LibraryFilter");
@@ -53,7 +52,6 @@ internal sealed partial class Shell {
             var row=shelfList.SelectedItem as Row;
             if(row!=null)Open(row.Source,null);
         };
-        win.Closed+=(s,e)=>CancelLoad(ref pictures);
         PrepareShelf();
         previewGame=items[0];
         preview=ReadShelfArt(previewGame,windowLifetime.Token);
@@ -69,21 +67,9 @@ internal sealed partial class Shell {
         owner=null;
         active.Cancel();
     }
-    void CancelPictures(){
-        CancelLoad(ref pictures);
-    }
     string GameFile(Game g){
         if(g==null)return null;
         try{return Locate(g);}catch{return null;}
-    }
-    async Task LoadIcon(Row row,CancellationToken token){
-        if(row.Rumble||row.HasIcon)return;
-        try{
-            var hit=row.Match==null?null:row.Match.Hit;
-            var repoId=row.Local!=null?row.Local.Repo:hit.Repo;
-            var icon=await artwork.Icon(repoId,hit==null?null:hit.WebUrl,GameFile(row.Local),token);
-            if(!token.IsCancellationRequested&&icon!=null)row.Icon=icon;
-        }catch(OperationCanceledException){}
     }
     List<Row> shelfRows;
     Game previewGame;

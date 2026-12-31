@@ -672,6 +672,7 @@
      <Border Background="#50091020" Padding="0,16,0,22">
       <DockPanel>
        <TextBlock Name="BuildInfo" DockPanel.Dock="Bottom" FontSize="12" Margin="30,0,0,0" Foreground="{DynamicResource sub}"/>
+       <Button Name="ResumeLauncherUpdate" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="19,0,12,10" HorizontalAlignment="Left" FontSize="13" Padding="11,7" Foreground="{DynamicResource lime}"/>
        <StackPanel>
         <Button Name="InstallPage" Style="{StaticResource SideButton}">
          <StackPanel Orientation="Horizontal"><Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Data="M1 15V4H8L11 7H20V20H1Z" VerticalAlignment="Center" Margin="0,0,13,3"/><TextBlock Text="游戏安装"/></StackPanel>
@@ -756,6 +757,17 @@
        <TextBlock Name="Heading" VerticalAlignment="Center" Style="{StaticResource HeadingStyle}" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
       <TextBlock Name="Hint" TextWrapping="Wrap" FontSize="14" LineHeight="22" Foreground="{DynamicResource sub}" Margin="0,12,0,12"/>
+      <Border Name="LauncherChanges" Background="#3B050D1D" CornerRadius="5" Padding="16,12,10,16" Visibility="Collapsed">
+       <StackPanel>
+        <DockPanel Margin="0,0,0,8">
+         <Button Name="ReleasePage" DockPanel.Dock="Right" Content="完整说明  ↗" FontSize="12" Foreground="{DynamicResource sub}" Background="Transparent" Padding="8,4"/>
+         <TextBlock Text="更新内容" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ScrollViewer Name="ReleaseScroll" MaxHeight="154" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+         <TextBlock Name="ReleaseBody" TextWrapping="Wrap" FontSize="14" LineHeight="23" Margin="0,0,8,0"/>
+        </ScrollViewer>
+       </StackPanel>
+      </Border>
       <DockPanel Name="Lookup">
        <Button DockPanel.Dock="Right" Margin="10,0,0,0" Name="Find" Content="读取版本"/>
        <TextBox MaxLength="250" Name="Repo"/>

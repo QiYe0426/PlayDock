@@ -53,7 +53,7 @@ New-Item -ItemType Directory -Path $tools -Force |Out-Null
 if($LASTEXITCODE -ne 0){throw 'icon build failed'}
 & "$tools\IconMaker.exe" "$tools\play.ico"
 if($LASTEXITCODE -ne 0){throw 'icon render failed'}
-$ui=@('/resource:Shell.xaml,Shell.xaml','/resource:RumbleCover.png,RumbleCover.png','/resource:auth\client-id.txt,PlayDock.ClientId','/resource:Art\Hit.png,Hit.png','/resource:Art\First.png,First.png','/resource:Art\Shadow.png,Shadow.png','Featured.cs','Gallery.cs','Glass.cs','BrandMotion.cs','CardTransition.cs','Shelf.cs','Artwork.cs','Library.cs','Locations.cs','Search.cs','Identity.cs','Shell.cs','Discovery.cs','Settings.cs','UpdateCheck.cs','Play.cs','SingleInstance.cs')
+$ui=@('/resource:Shell.xaml,Shell.xaml','/resource:RumbleCover.png,RumbleCover.png','/resource:auth\client-id.txt,PlayDock.ClientId','/resource:Art\Hit.png,Hit.png','/resource:Art\First.png,First.png','/resource:Art\Shadow.png,Shadow.png','Featured.cs','Gallery.cs','Glass.cs','BrandMotion.cs','CardTransition.cs','Shelf.cs','Artwork.cs','Library.cs','Locations.cs','Search.cs','Identity.cs','Shell.cs','Discovery.cs','Settings.cs','UpdateCheck.cs','Play.cs','SingleInstance.cs','LauncherUpdate.cs','LauncherInstaller.cs','LauncherPrompt.cs')
 & "$fx\csc.exe" @flags /target:winexe "/win32icon:$tools\play.ico" "/out:$app" @ui
 if($LASTEXITCODE -ne 0){throw 'UI build failed'}
 foreach($file in $gameFiles) {
@@ -71,6 +71,8 @@ if($Test){
   UpdateCheckTests=@('Library.cs','Locations.cs','Search.cs','UpdateCheck.cs')
   IdentityTests=@('Identity.cs','/resource:auth\client-id.txt,PlayDock.ClientId')
   ArtworkTests=@('Artwork.cs')
+  LauncherUpdateTests=@('LauncherUpdate.cs')
+  LauncherInstallerTests=@('LauncherInstaller.cs')
  }
  foreach($suite in $suites.Keys){
   $sources=$suites[$suite]+@("$suite.cs")

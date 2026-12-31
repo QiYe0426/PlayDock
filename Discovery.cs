@@ -18,12 +18,13 @@ internal sealed partial class Shell {
     SearchSession session;
     bool morePages;
     string message;
-    readonly List<Result> results=new List<Result>();
-    readonly List<Result> previousFeatured=new List<Result>();
-    readonly List<Result> previousResults=new List<Result>();
-    List<Result> PreviousBatch {get{return page==Page.Home?previousFeatured:previousResults;}}
+    readonly GameBatch results=new GameBatch();
+    readonly GameBatch previousFeatured=new GameBatch();
+    readonly GameBatch previousResults=new GameBatch();
+    GameBatch PreviousBatch {get{return page==Page.Home?previousFeatured:previousResults;}}
 
     sealed class Result {
+        public Task<ImageSource> Poster,Icon;
         public SearchHit Hit;
         public Release Offer;
         public bool Web { get {return !String.IsNullOrEmpty(Hit.WebUrl);} }
@@ -136,6 +137,10 @@ internal sealed partial class Shell {
         }
         StopDiscovery(false);
         bool returning=(page==Page.Library||page==Page.Settings)&&next==discoveryPage;
+        if(next==Page.Home&&discoveryPage==Page.Results){
+            results.Discard();previousResults.Discard();
+            session=null;morePages=false;activeTerm=null;
+        }
         page=next;
         bool library=page==Page.Library, settings=page==Page.Settings;
         if(!library&&!settings)discoveryPage=page;
@@ -170,7 +175,7 @@ internal sealed partial class Shell {
     }
     async Task Discover(string query) {
         StopDiscovery(false);activeTerm=query;search.Text=query;
-        results.Clear();previousResults.Clear();morePages=false;
+        results.Discard();previousResults.Discard();morePages=false;
         session=catalog.Start(query,items);
         message=FindingGames;
         Navigate(Page.Results);
@@ -185,19 +190,16 @@ internal sealed partial class Shell {
         Btn("PreviousBatch").IsEnabled=valid&&!loading&&PreviousBatch.Count>0;
         Text("MoreLabel",loading?FindingGames:"换十款游戏");
     }
-    void ReplaceBatch(List<Result> target,IEnumerable<SearchHit> hits,bool keepPrevious){
-        PreviousBatch.Clear();
-        if(keepPrevious)PreviousBatch.AddRange(target);
-        target.Clear();
+    void ReplaceBatch(GameBatch target,IEnumerable<SearchHit> hits,bool keepPrevious){
+        if(keepPrevious)PreviousBatch.TakeFrom(target);
+        else{PreviousBatch.Discard();target.Discard();}
         foreach(var hit in hits)target.Add(new Result{Hit=hit,Offer=hit.Offer});
         Find<ScrollViewer>("Scroller").ScrollToHome();
     }
     void ShowPreviousBatch(){
         if(PreviousBatch.Count==0||changingGames!=null||finding!=null)return;
         var current=page==Page.Home?featured:results;
-        current.Clear();
-        current.AddRange(PreviousBatch);
-        PreviousBatch.Clear();
+        current.TakeFrom(PreviousBatch);
         if(page==Page.Home)discoveryMessage="";else message="";
         Find<ScrollViewer>("Scroller").ScrollToHome();
         RenderRows();
@@ -239,7 +241,6 @@ internal sealed partial class Shell {
     Game Local(string repoId){return items.FirstOrDefault(g=>Same(g.Repo,repoId));}
     void RenderRows() {
         if(menuRow!=null){redrawAfterMenu=true;return;}
-        CancelPictures();
         if(page==Page.Settings)return;
         if(page==Page.Library){RenderShelf();return;}
         bool home=page==Page.Home;
@@ -260,6 +261,10 @@ internal sealed partial class Shell {
         var row=new Row{Local=g,Match=r,Title=title,Repo=id,Source="https://github.com/"+id,
             Rumble=island,Enabled=true,Description=r==null?"":r.Hit.Description,
             Tile=BrushOf(island?"#603625":Hues[(int)((uint)id.ToLowerInvariant().GetHashCode()%Hues.Length)])};
+        if(r!=null){
+            if(r.Poster!=null&&r.Poster.Status==TaskStatus.RanToCompletion)row.Poster=r.Poster.Result;
+            if(r.Icon!=null&&r.Icon.Status==TaskStatus.RanToCompletion)row.Icon=r.Icon.Result;
+        }
         row.Action="开始游戏";
         string version=g!=null?g.Tag:r.Offer!=null?r.Offer.Tag:r.Hit.Tag;
         row.Subtitle=(String.IsNullOrWhiteSpace(version)?"版本未标注":version)+"  来源："+id;
