@@ -17,7 +17,8 @@ namespace PlayDock
 {
     public class Game
     {
-        public string Repo, Title, Tag, Folder, Entry, Hash;
+        public string Repo, Title, Tag, Folder, Entry, Hash, Root;
+        internal GameLibrary.MoveProof PendingMove;
     }
 
     public class Asset
@@ -72,15 +73,25 @@ namespace PlayDock
     }
 
     // Tests supply a private data directory and a simulated HTTP transport.
-    internal sealed class GameLibrary
+    internal sealed partial class GameLibrary
     {
         private const long MaxDownload = 1L << 30, MaxExpanded = 4L << 30;
         private const int MaxEntries = 20000, MaxJson = 2 << 20;
         private readonly string data;
         private readonly HttpClient http;
-        private long apiPausedUntil;
-        private enum Request { Api, LatestPage, AssetList, Download }
-        private sealed class ApiQuotaException : IOException { }
+        private long apiPausedUntil, searchPausedUntil;
+        private volatile Tuple<Func<string>, Action<string>> authorization;
+        private readonly object quotaLock = new object();
+        private int quotaEpoch;
+        private enum Request { Api, Search, LatestPage, AssetList, Download }
+        internal sealed class ApiQuotaException : IOException
+        {
+            public ApiQuotaException() : base("GitHub 请求次数已达上限，请稍后重试。") { }
+        }
+        internal sealed class NoReleaseException : IOException
+        {
+            public NoReleaseException() : base("找不到公开发行版。请核对仓库名，确认作者发布了正式版本。") { }
+        }
 
         internal GameLibrary(string localData, HttpClient client)
         {
@@ -88,6 +99,30 @@ namespace PlayDock
                 throw new IOException("无法定位本地应用数据目录。");
             data = Path.GetFullPath(localData);
             http = client;
+        }
+
+        internal void SetAuthorization(Func<string> current, Action<string> invalidate)
+        {
+            // Keep only the providers. No cached credentials or default HTTP headers.
+            authorization = current == null ? null : Tuple.Create(current, invalidate);
+            ResetQuota();
+        }
+
+        internal void ResetQuota()
+        {
+            lock (quotaLock)
+            {
+                quotaEpoch++;
+                Interlocked.Exchange(ref apiPausedUntil, 0);
+                Interlocked.Exchange(ref searchPausedUntil, 0);
+            }
+        }
+
+        private static bool PublicMetadata(Uri checkedUrl, Request kind)
+        {
+            if (kind == Request.Search) return checkedUrl.AbsolutePath == "/search/repositories";
+            return kind == Request.Api && Regex.IsMatch(checkedUrl.AbsolutePath,
+                @"\A/repos/[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100}(/releases/latest)?\z");
         }
 
         private static Uri CheckUrl(Uri uri, bool api)
@@ -116,15 +151,32 @@ namespace PlayDock
 
         private async Task<HttpResponseMessage> Get(Uri url, Request kind, CancellationToken ct)
         {
-            bool api = kind == Request.Api;
-            for (int i = 0; i <= 6; i++)
+            bool api = kind == Request.Api || kind == Request.Search;
+            bool guestRetry = false;
+            int redirects = 0;
+            while (redirects <= 6)
             {
                 ct.ThrowIfCancellationRequested();
                 using (var request = new HttpRequestMessage(HttpMethod.Get, CheckUrl(url, api)))
                 {
-                    request.Headers.UserAgent.ParseAdd("PlayDock/1.0");
+                    int epoch = Volatile.Read(ref quotaEpoch);
+                    request.Headers.UserAgent.ParseAdd("PlayDock/1.0.16");
                     request.Headers.Accept.ParseAdd(api ? "application/vnd.github+json"
                         : kind == Request.Download ? "application/octet-stream" : "text/html");
+                    if (kind != Request.Download) request.Headers.AcceptEncoding.ParseAdd("gzip");
+                    // CheckUrl has verified HTTPS, origin and port on THIS hop. No
+                    // credentials may flow to github.com HTML, assets or the CDN.
+                    var auth = authorization;
+                    string bearer = null;
+                    if (api && !guestRetry && auth != null && PublicMetadata(request.RequestUri, kind))
+                    {
+                        var value = auth.Item1();
+                        if (!String.IsNullOrEmpty(value) && Regex.IsMatch(value, @"\A[A-Za-z0-9._~+/-]+=*\z"))
+                        {
+                            bearer = value;
+                            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
+                        }
+                    }
                     var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                         .ConfigureAwait(false);
                     int status = (int)response.StatusCode;
@@ -133,14 +185,26 @@ namespace PlayDock
                         return response;
                     using (response)
                     {
+                        if (status == 401 && bearer != null)
+                        {
+                            guestRetry = true;
+                            if (auth.Item2 != null) auth.Item2(bearer);
+                            continue;
+                        }
                         if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
                             && response.Headers.Location != null)
                         {
                             url = new Uri(url, response.Headers.Location);
+                            redirects++;
                             continue;
                         }
-                        if (status == 404) throw new IOException(kind != Request.Download ?
-                            "找不到公开发行版。请核对仓库名，确认作者发布了正式版本。" : "该附件已被删除，请重新检查更新。");
+                        if (status == 404)
+                        {
+                            if (kind == Request.Download) throw new IOException("该附件已被删除，请重新检查更新。");
+                            if (kind == Request.Api && !url.AbsolutePath.EndsWith("/releases/latest"))
+                                throw new IOException("找不到该公开仓库，请核对地址。");
+                            throw new NoReleaseException();
+                        }
                         if (api && (status == 403 || status == 429))
                         {
                             IEnumerable<string> values;
@@ -149,7 +213,16 @@ namespace PlayDock
                             if (response.Headers.TryGetValues("X-RateLimit-Reset", out values)
                                 && Int64.TryParse(String.Join("", values), out seconds) && seconds > 0 && seconds < 4102444800L)
                                 until = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(seconds + 1);
-                            Interlocked.Exchange(ref apiPausedUntil, until.Ticks);
+                            // A late response from a previous account must not
+                            // restore its cooldown after the user signs in.
+                            lock (quotaLock)
+                            {
+                                if (quotaEpoch == epoch)
+                                {
+                                    if (kind == Request.Search) Interlocked.Exchange(ref searchPausedUntil, until.Ticks);
+                                    else Interlocked.Exchange(ref apiPausedUntil, until.Ticks);
+                                }
+                            }
                             throw new ApiQuotaException();
                         }
                         if (status == 403 || status == 429) throw new IOException("GitHub 暂时拒绝访问或请求过多，请稍后重试。");
@@ -179,9 +252,14 @@ namespace PlayDock
                         long? length = response.Content.Headers.ContentLength;
                         if (length.HasValue && (length.Value > limit || (expected > 0 && length.Value != expected)))
                             throw new InvalidDataException("服务器返回的文件大小异常。");
+                        bool gzip = metadata && response.Content.Headers.ContentEncoding.Contains("gzip");
                         long estimate = Math.Max(1, length ?? (expected < 0 ? -expected : limit));
-                        using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (var raw = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (var decoded = gzip ? new GZipStream(raw, CompressionMode.Decompress, true) : null)
                         {
+                            // Cap decoded metadata as well as its wire length. Game downloads
+                            // are always checked against their untouched original bytes.
+                            Stream input = decoded ?? raw;
                             byte[] buffer = new byte[81920];
                             long total = 0;
                             double last = 0;
@@ -196,7 +274,7 @@ namespace PlayDock
                                 if (progress != null && fraction - last >= .002) progress.Report(last = fraction);
                             }
                             token.ThrowIfCancellationRequested();
-                            if (total == 0 || (expected > 0 && total != expected) || (length.HasValue && total != length.Value))
+                            if (total == 0 || (expected > 0 && total != expected) || (!gzip && length.HasValue && total != length.Value))
                                 throw new InvalidDataException("下载内容不完整。");
                             hash.TransformFinalBlock(buffer, 0, 0);
                             return BitConverter.ToString(hash.Hash).Replace("-", "").ToLowerInvariant();
@@ -209,6 +287,19 @@ namespace PlayDock
                     if (timeout.IsCancellationRequested) throw new TimeoutException("连接 GitHub 超时，请重试。");
                     throw;
                 }
+            }
+        }
+
+        internal async Task<T> RepositoryMetadata<T>(string path, bool search, CancellationToken ct)
+        {
+            if ((search ? Interlocked.Read(ref searchPausedUntil) : Interlocked.Read(ref apiPausedUntil)) > DateTime.UtcNow.Ticks)
+                throw new ApiQuotaException();
+            using (var output = new MemoryStream())
+            {
+                await Fetch(new Uri("https://api.github.com/" + path), search ? Request.Search : Request.Api,
+                    output, 0, null, ct).ConfigureAwait(false);
+                var json = new JavaScriptSerializer { MaxJsonLength = MaxJson, RecursionLimit = 32 };
+                return json.Deserialize<T>(Encoding.UTF8.GetString(output.ToArray()));
             }
         }
 
@@ -241,27 +332,21 @@ namespace PlayDock
 
         private async Task<Release> LatestApi(string repo, CancellationToken ct)
         {
-            var uri = new Uri("https://api.github.com/repos/" + repo + "/releases/latest");
-            using (var output = new MemoryStream())
+            var info = await RepositoryMetadata<ReleaseInfo>("repos/" + repo + "/releases/latest", false, ct).ConfigureAwait(false);
+            if (info == null || String.IsNullOrWhiteSpace(info.tag_name) || info.assets == null)
+                throw new InvalidDataException("无法识别 GitHub 发布信息。");
+            var release = new Release { Repo = repo, Tag = info.tag_name,
+                Page = RepoUrl(info.html_url, repo, "tag/").AbsoluteUri };
+            foreach (var file in info.assets)
             {
-                await Fetch(uri, Request.Api, output, 0, null, ct).ConfigureAwait(false);
-                var json = new JavaScriptSerializer { MaxJsonLength = MaxJson, RecursionLimit = 32 };
-                var info = json.Deserialize<ReleaseInfo>(Encoding.UTF8.GetString(output.ToArray()));
-                if (info == null || String.IsNullOrWhiteSpace(info.tag_name) || info.assets == null)
-                    throw new InvalidDataException("无法识别 GitHub 发布信息。");
-                var release = new Release { Repo = repo, Tag = info.tag_name,
-                    Page = RepoUrl(info.html_url, repo, "tag/").AbsoluteUri };
-                foreach (var file in info.assets)
-                {
-                    if (file == null || file.state != "uploaded" || String.IsNullOrEmpty(file.name)) continue;
-                    if (!Playable(file.name) && !IsZip(file.name)) continue;
-                    CheckName(file.name);
-                    RepoUrl(file.browser_download_url, repo, "download/");
-                    release.Assets.Add(new Asset { Name = file.name, Url = file.browser_download_url,
-                        Digest = file.digest ?? "", Size = file.size });
-                }
-                return release;
+                if (file == null || file.state != "uploaded" || String.IsNullOrEmpty(file.name)) continue;
+                if (!Playable(file.name) && !IsZip(file.name)) continue;
+                CheckName(file.name);
+                RepoUrl(file.browser_download_url, repo, "download/");
+                release.Assets.Add(new Asset { Name = file.name, Url = file.browser_download_url,
+                    Digest = file.digest ?? "", Size = file.size });
             }
+            return release;
         }
 
         // On a shared public IP, the anonymous API quota can be exhausted.
@@ -277,7 +362,10 @@ namespace PlayDock
                 using (var response = await Get(latest, Request.LatestPage, timeout.Token).ConfigureAwait(false))
                 {
                     if (response.Headers.Location == null) throw new IOException("未能读取 GitHub 最新发布页。");
-                    page = RepoUrl(new Uri(latest, response.Headers.Location).AbsoluteUri, repo, "tag/");
+                    var next = new Uri(latest, response.Headers.Location);
+                    if (String.Equals(next.AbsoluteUri.TrimEnd('/'), prefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                        throw new NoReleaseException();
+                    page = RepoUrl(next.AbsoluteUri, repo, "tag/");
                 }
             }
             string escapedTag = page.AbsolutePath.Substring(("/" + repo + "/releases/tag/").Length);
@@ -349,10 +437,9 @@ namespace PlayDock
             return path;
         }
 
-        private string RepoFolder(string repo, bool create)
+        private string RepoFolder(string repo, bool create, string installRoot)
         {
-            CheckKind(data, true);
-            var games = Subdir(Subdir(data, "PlayDock", create), "Games", create);
+            var games = LocalDirectory(installRoot, create, true);
             string key = repo.Replace('/', '_');
             if (key.Length > 50 || key.EndsWith("."))
             {
@@ -435,7 +522,12 @@ namespace PlayDock
             }
         }
 
-        internal async Task<Game> Install(Release release, Asset asset, IProgress<double> progress, CancellationToken ct)
+        internal Task<Game> Install(Release release, Asset asset, IProgress<double> progress, CancellationToken ct)
+        {
+            return Install(release, asset, progress, ct, DefaultRoot);
+        }
+
+        internal async Task<Game> Install(Release release, Asset asset, IProgress<double> progress, CancellationToken ct, string installRoot)
         {
             ct.ThrowIfCancellationRequested();
             string repo = Library.ParseRepo(release.Repo);
@@ -452,7 +544,7 @@ namespace PlayDock
             string suffix = url.AbsolutePath.Substring(("/" + repo + "/releases/download/").Length);
             if (String.IsNullOrEmpty(tag) || Uri.UnescapeDataString(suffix) != tag + "/" + name)
                 throw new InvalidDataException("版本或附件名称与下载链接不符。");
-            string root = RepoFolder(repo, true);
+            string root = RepoFolder(repo, true, installRoot ?? DefaultRoot);
             string build = Guid.NewGuid().ToString("N");
             string destination = Path.Combine(root, build);
             string stage = Path.Combine(root, ".tmp-" + build);
@@ -482,7 +574,7 @@ namespace PlayDock
                 Directory.Move(folder, destination);
                 if (progress != null) progress.Report(1);
                 return new Game { Repo = repo, Title = repo.Split('/')[1], Tag = tag, Hash = hash,
-                    Folder = destination, Entry = entries.Length == 1 ? entries[0] : "" };
+                    Root = Path.GetDirectoryName(root), Folder = destination, Entry = entries.Length == 1 ? entries[0] : "" };
             }
             finally
             {
@@ -492,9 +584,9 @@ namespace PlayDock
             }
         }
 
-        private string CheckedFolder(Game g)
+        internal string CheckedFolder(Game g)
         {
-            string root = RepoFolder(Library.ParseRepo(g.Repo), false);
+            string root = RepoFolder(Library.ParseRepo(g.Repo), false, RootFor(g));
             string build = Path.GetFileName(g.Folder);
             if (String.IsNullOrEmpty(build) || !Regex.IsMatch(build, @"\A[0-9a-f]{32}\z")
                 || !String.Equals(g.Folder, Path.Combine(root, build), StringComparison.OrdinalIgnoreCase))
@@ -529,14 +621,44 @@ namespace PlayDock
             return files.ToArray();
         }
 
-        internal string[] Entries(Game g) { return ListEntries(CheckedFolder(g), CancellationToken.None); }
-
-        internal string LaunchPath(Game g)
+        internal string EntryFolder(Game game, bool bundled)
         {
-            string path = ChildFile(CheckedFolder(g), g.Entry, false);
-            if (!Playable(path)) throw new InvalidDataException("请选择 EXE 或 HTML 文件。");
+            if (!bundled) return CheckedFolder(game);
+            if (!String.Equals(game.Folder, Bundle, Paths) || !String.Equals(game.Repo, "QiYe0426/EmojiRumble", Paths))
+                throw new InvalidDataException("内置游戏目录不正确，请重新解压完整的 PlayDock。");
+            return LocalDirectory(Bundle, false, false);
+        }
+
+        internal string[] Entries(Game game, bool bundled = false)
+        {
+            return ListEntries(EntryFolder(game, bundled), CancellationToken.None);
+        }
+
+        private static string CheckedEntry(Game game, string folder, string entry)
+        {
+            string path = ChildFile(folder, entry, false);
+            if (!Playable(path)) throw new InvalidDataException("请选择游戏的 EXE 或 HTML 文件。");
+            if (String.Equals(game.Repo, "QiYe0426/EmojiRumble", Paths) && String.Equals(Path.GetFileName(path), "角色数据.html", Paths))
+                throw new InvalidDataException("角色数据是说明文档，请选择游戏主程序或 EmojiRumble.html。");
             CheckKind(path, false);
             return path;
+        }
+
+        // A picker may navigate outside the game. Persist only a validated path
+        // relative to this installation so the entry follows subsequent moves.
+        internal string RelativeEntry(Game game, string file, bool bundled = false)
+        {
+            var root = EntryFolder(game, bundled);
+            if (String.IsNullOrEmpty(file) || !file.StartsWith(root + "\\", Paths))
+                throw new InvalidDataException("请选择当前游戏安装目录内的启动文件。");
+            string relative = file.Substring(root.Length + 1);
+            CheckedEntry(game, root, relative);
+            return relative;
+        }
+
+        internal string LaunchPath(Game game, bool bundled = false)
+        {
+            return CheckedEntry(game, EntryFolder(game, bundled), game.Entry);
         }
     }
 }

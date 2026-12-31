@@ -28,12 +28,22 @@ namespace PlayDock
         {
             public readonly Queue<HttpResponseMessage> Responses = new Queue<HttpResponseMessage>();
             public readonly List<string> Requests = new List<string>();
+            public readonly List<string> Auth = new List<string>();
 
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
             {
                 ct.ThrowIfCancellationRequested();
                 if (request.Method != HttpMethod.Get || request.Headers.UserAgent.Count == 0 || Responses.Count == 0)
                     throw new Exception("Unexpected HTTP request: " + request.RequestUri);
+                if (request.Headers.UserAgent.ToString() != "PlayDock/1.0.16") throw new Exception("wrong user agent");
+                if (request.Headers.Authorization != null &&
+                    (request.RequestUri.GetLeftPart(UriPartial.Authority) != "https://api.github.com"
+                    || !request.Headers.Accept.ToString().Contains("application/vnd.github+json")))
+                    throw new Exception("authorization leaked outside GitHub API");
+                bool game = request.Headers.Accept.ToString().Contains("application/octet-stream");
+                if (game == request.Headers.AcceptEncoding.ToString().Contains("gzip"))
+                    throw new Exception("compression must be metadata only");
+                Auth.Add(request.Headers.Authorization == null ? "" : request.Headers.Authorization.ToString());
                 Requests.Add(request.RequestUri.AbsoluteUri);
                 return Task.FromResult(Responses.Dequeue());
             }
@@ -41,6 +51,19 @@ namespace PlayDock
             public void Reply(byte[] bytes)
             {
                 Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+            }
+
+            public void Gzip(string text)
+            {
+                using (var data = new MemoryStream())
+                {
+                    var bytes = Encoding.UTF8.GetBytes(text);
+                    using (var gzip = new GZipStream(data, CompressionMode.Compress, true))
+                        gzip.Write(bytes, 0, bytes.Length);
+                    var content = new ByteArrayContent(data.ToArray());
+                    content.Headers.ContentEncoding.Add("gzip");
+                    Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+                }
             }
 
             public void Redirect(string url)
@@ -150,6 +173,66 @@ namespace PlayDock
             return r;
         }
 
+        private static void Authorization(Release release)
+        {
+            string token = "fake-session-a";
+            var invalid = new List<string>();
+            library.SetAuthorization(() => token, value => { invalid.Add(value); token = "fake-session-b"; });
+            Func<object> search = () => library.RepositoryMetadata<object>("search/repositories?q=test", true, None)
+                .GetAwaiter().GetResult();
+            int start = Mock.Auth.Count;
+            Mock.Gzip("{\"items\":[]}");
+            Check(search() != null && Mock.Auth[start] == "Bearer fake-session-a", "authorized search with compressed metadata");
+            Mock.Gzip(new string('x', (2 << 20) + 1));
+            Reject(() => search(), "gzip exceeding decoded metadata limit");
+            Mock.Gzip("{\"tag_name\":\"v2\",\"html_url\":\"https://github.com/Author/Game/releases/tag/v2\",\"assets\":[]}");
+            Check(library.Latest(Repo, None).GetAwaiter().GetResult().Tag == "v2" &&
+                Mock.Auth[Mock.Auth.Count - 1] == "Bearer fake-session-a", "authorized release check");
+            Mock.Redirect("https://api.github.com/user");
+            Mock.Reply(Encoding.UTF8.GetBytes("{}"));
+            search();
+            Check(Mock.Auth[Mock.Auth.Count - 1] == "", "no token on unrelated API redirect");
+            foreach (string location in new[] { "https://github.com/Author/Game", "https://api.github.com.evil.org/repos/Author/Game",
+                "http://api.github.com/repos/Author/Game", "https://api.github.com:8000/repos/Author/Game" })
+            {
+                start = Mock.Auth.Count;
+                Mock.Redirect(location);
+                Reject(() => search(), "unsafe redirect");
+                Check(Mock.Auth.Count == start + 1, "no follow-up request outside validated origin");
+            }
+            start = Mock.Auth.Count;
+            Mock.Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            Mock.Reply(Encoding.UTF8.GetBytes("{}"));
+            search();
+            Check(invalid.Count == 1 && invalid[0] == "fake-session-a" && Mock.Auth.Count == start + 2
+                && Mock.Auth[start] == "Bearer fake-session-a" && Mock.Auth[start + 1] == "",
+                "invalidate exact token and retry anonymously even after account switch");
+            start = Mock.Auth.Count;
+            Mock.Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            Mock.Responses.Enqueue(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            Reject(() => search(), "second 401");
+            Check(invalid.Count == 2 && Mock.Auth.Count == start + 2 && Mock.Auth[start] == "Bearer fake-session-b"
+                && Mock.Auth[start + 1] == "", "no repeated authorization or retry loop");
+            token = "";
+            Mock.Reply(Encoding.UTF8.GetBytes("{}"));
+            search();
+            Check(Mock.Auth[Mock.Auth.Count - 1] == "", "guest requests for blank token");
+            Mock.Responses.Enqueue(new HttpResponseMessage((HttpStatusCode)429));
+            Reject(() => search(), "guest search quota");
+            start = Mock.Auth.Count;
+            Reject(() => search(), "honor guest quota");
+            Check(Mock.Auth.Count == start, "honor cooldown until sign-in");
+            token = "fake-session-c";
+            library.ResetQuota();
+            Mock.Reply(Encoding.UTF8.GetBytes("{}"));
+            search();
+            Check(Mock.Auth[start] == "Bearer fake-session-c", "new session has its own quota");
+            start = Mock.Auth.Count;
+            Mock.Redirect("https://release-assets.githubusercontent.com/object");
+            Check(Install(release, release.Assets[1], Sample).Hash == HashABC && Mock.Auth[start] == ""
+                && Mock.Auth[start + 1] == "", "no token for download or CDN, integrity unchanged");
+        }
+
         private static void PublicPage()
         {
             var forbidden = new HttpResponseMessage(HttpStatusCode.Forbidden);
@@ -167,6 +250,8 @@ namespace PlayDock
                 Mock.Reply(Encoding.UTF8.GetBytes(list));
                 var r = library.Latest(Repo, None).GetAwaiter().GetResult();
                 Check(Mock.Requests.Count == start + (i == 0 ? 3 : 2), "honor API cooldown");
+                Check(Mock.Auth[Mock.Auth.Count - 1] == "" && Mock.Auth[Mock.Auth.Count - 2] == "",
+                    "public release page and HTML attachments always anonymous");
                 Check(r.Page == page && r.Tag == "v1" && r.Assets.Count == 2, "GitHub web attachments");
                 Check(r.Assets[0].EstimatedSize && r.Assets[0].Digest == "sha256:" + HashABC
                     && r.Assets[0].Size == (long)(34.1 * 1048576), "web digest and rounded size");
@@ -253,6 +338,7 @@ namespace PlayDock
             var other = new Release { Repo = "Other/Game", Tag = "v1" };
             var sameName = Install(other, bad, Sample);
             Check(Path.GetDirectoryName(sameName.Folder) != Path.GetDirectoryName(original), "same name, different authors");
+            Authorization(release);
             PublicPage();
             Check(Mock.Responses.Count == 0, "all simulated responses used");
         }

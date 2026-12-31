@@ -1,36 +1,48 @@
 # PlayDock
 
-Windows 64 位游戏启动器。将不同作者在 GitHub Releases 发布的游戏收进一个游戏库，按名称或作者搜索，在同一处安装、启动和检查更新。
+Windows 64 位 GitHub 游戏启动器。当前源码版本为 **v1.0.16**。在「🔍找游戏」里输入游戏名、玩法、`作者/仓库` 或 GitHub 公开仓库链接。选择网页入口可打开浏览器，有合适发行附件的游戏可以安装到本机。
 
-**[下载 PlayDock v1.0.0](https://github.com/QiYe0426/PlayDock/releases/download/v1.0.0/PlayDock-Windows-x64.zip)** · [发行说明](https://github.com/QiYe0426/PlayDock/releases/tag/v1.0.0) · [使用说明](说明.txt)
+同一 Windows 用户会话中只运行一个启动器窗口。重复打开 PlayDock 会唤回已有窗口，保留当前页面。
 
-请先完整解压，保留 `Games` 文件夹，再双击 `PlayDock.exe`。压缩包内置 [疯狂 emoji 乱斗 v1.6.0](https://github.com/QiYe0426/EmojiRumble/releases/tag/v1.6.0)，支持单人乱斗和 2 到 6 人好友联机。
+[下载 Windows 64 位版](https://github.com/QiYe0426/PlayDock/releases/latest/download/PlayDock-Windows-x64.zip) · [更新记录](https://github.com/QiYe0426/PlayDock/releases/latest) · [使用说明](说明.txt) · [GitHub 登录说明](auth/README.md)
 
-![PlayDock 游戏库](启动器预览.png)
+首次使用请完整解压，保留随包的 `Games` 文件夹，运行 `PlayDock.exe`。升级时先退出旧版，把新版解压到新文件夹。同一 Windows 账户会沿用本机游戏库，请保留原有游戏目录。
 
-## 添加游戏
+如需接收启动器新版通知，请在 [GitHub 仓库](https://github.com/QiYe0426/PlayDock) 选择 **Watch → Custom → Releases** 并保存。PlayDock 内的更新检查只针对游戏。
 
-1. 选择左下角「添加 GitHub 游戏」，输入公开仓库地址或 `作者/仓库名`，点「读取版本」。
-2. 核对作者和附件，选择 Windows ZIP、独立 EXE 或单文件 HTML，点「下载并安装」。
-3. 选择游戏的主程序或网页入口，保存到游戏库。选中游戏，点击「开始游戏」。
-4. 通过「检查更新」选择新版。安装并保存新条目后才会切换版本。
+![PlayDock 找游戏](启动器预览.png)
 
-启动器读取公开仓库的最新正式发行版。只有源码、没有可用附件的仓库，以及私有仓库和仅有预发布的项目，暂不支持直接安装。单个附件最大 1 GiB，解压后最多 4 GiB、2 万项。
+标题优先使用优设标题黑和 Bahnschrift，正文与导航优先使用 Noto Sans SC 和 Segoe UI Variable Display。启动器调用本机已有字体，缺少时会用 Windows 的后备字体。
 
-若发布页提供 SHA-256，启动器会核对下载文件。校验结果只能说明文件与发布内容是否一致，请只运行信任的程序。启动器不会在下载后自动运行附件。
+## 搜索与安装
 
-## 本地文件
+- 按回车查询 GitHub 公开仓库。常用玩法支持中英文匹配，搜索还会查找浏览器游戏。每批最多展示 10 个有可用入口的游戏。点「换十款游戏」就会用下一批结果替换当前列表，已列出的仓库会自动去重。资料不足时可能少于 10 个。搜索失败或达到 GitHub 配额时可以稍后重试。
+- 点「开始游戏」，未安装时可选「下载游戏」或「开始网页版」，已安装时可选「开始本地版」或「开始网页版」。网页入口来自作者提供的主页，可能是说明页。打开前可以核对地址。点击游戏名下方的来源可查看仓库。
+- 检查最新正式发行版中的 ZIP、EXE 和单文件 HTML。仅提供源码或预发布的项目无法直接安装。单个附件最大 1 GiB，解压最多 4 GiB、2 万项。
+- 只有确认附件才开始下载。发布页提供 SHA-256 时会自动核对。请自行确认发布者和文件可信，校验匹配不能证明程序安全。保存后需要手动点击「开始游戏」。
+- 每次启动 PlayDock 会在后台检查全部已安装游戏的正式发行版。启动单款游戏时再查一次。发现新版后可选「下载更新」或「直接启动」。离线或查询超时时仍可启动已安装的版本。
+- 启动时随机搜索一批 GitHub 游戏，首次搜索失败时显示内置游戏。只有点「换十款游戏」才会换批。切换标签保留首页或关键词结果的顺序和上一批记录，不会重新搜索。首页会跳过已安装的仓库、当前这批和最近展示的 500 条记录。仓库名和网页入口保存在本机的 `discovery-history.txt`，重启后继续去重。搜索会消耗 GitHub 搜索额度。网络中断、达到限额或结果不足时，会用本次运行中尚未展示的候选补齐，凑不满 10 款就保留当前页。
+- 首页和关键词搜索结果左下角都有「返回」。可按原顺序回看上一批，最多返回一页，回看不发起 GitHub 搜索。
+- 鼠标移入时，封面逐渐模糊，详情从下方浮现。展开「开始游戏」后，详情会保留到菜单关闭。也可按 Tab 选中卡片，然后按回车或空格打开菜单。右上角可以切换封面与列表。图片来自对应仓库或游戏页面，缺封面时使用游戏图标，均不可用时显示手柄。每次启动 PlayDock 都会在后台刷新已安装游戏的封面和最多 3 张截图，无需等待游戏版本更新。游戏库优先读取本地图片，切换游戏或标签不会重复联网。图标优先读取本地程序，缺失时尝试从项目获取。刷新失败的图片保留旧缓存，《疯狂 emoji 乱斗》还可使用启动器内置图片。
+- 「🎮我的游戏」左侧可以筛选和双击启动本地游戏。选中后，右侧显示游戏画面、版本、上次游玩和仓库来源。点「开始游戏」还可选择网页版。
+- 游客可以直接使用。点右上角「GitHub 登录」后，在 GitHub 浏览器页面输入启动器显示的短码并确认。旧版已有账号可在「⚙️设置 → GitHub 账号」中重新授权。登录后用个人 API 额度查询公开游戏和版本，仍受 GitHub 频率限制。点击头像选择「退出账号」会删除本机凭证和账号资料。
 
-- 游戏清单保存在 `%LOCALAPPDATA%\PlayDock\library.json`，下载内容在同级的 `Games` 目录。
-- 管理游戏时可以重命名、切换启动文件或移出游戏库。移除条目和安装更新都会保留原文件，清理前请备份存档。
-- 随包内置的游戏位于启动器旁边的 `Games\EmojiRumble`。游戏仓库提供[源代码及服务器说明](https://github.com/QiYe0426/EmojiRumble)。
+## 本地文件与迁移
+
+- 在「⚙️设置」中查看、打开或更改默认安装目录，只影响新安装。安装一款游戏时可以覆盖该目录。更新默认使用这款游戏原来的位置。
+- 关闭游戏，点击「管理 → 移动游戏位置」，选好目标文件夹后点「保存设置」。复制和校验当前游戏目录后，更新清单并尝试清理原件。若有文件变化或占用，请按界面提示核对。内置游戏会保留随包副本。
+- 点击「管理」里的「启动位置」可选择当前游戏文件夹下的主程序或 HTML 文件。启动失败时，PlayDock 会打开管理窗口提示你检查入口。移动游戏后，启动位置会随游戏文件夹一起更新。
+- 游戏目录以外的存档、浏览器数据不会迁移。更新时会保留旧版文件。「移除并卸载」经确认后会删除当前安装目录，包含目录里的存档和修改。请先备份需要保留的文件。随包内置副本与其他版本不受影响。
+- `%LOCALAPPDATA%\PlayDock` 中的 `library.json`、`install-root.txt`、`recent.json`、`profile.json` 分别保存游戏清单、默认目录、最近游玩时间和可选的公开账号信息。初始安装目录为该目录下的 `Games`。登录凭证由 Windows DPAPI 加密保存在 `github.dat`，游戏图片缓存在 `Artwork`。
 
 ## 从源码构建
 
-在 Windows x64 上使用 PowerShell 和 .NET Framework 4.8 的 C# 编译器、WPF 程序集。先下载并解压 [EmojiRumble-Windows.zip](https://github.com/QiYe0426/EmojiRumble/releases/download/v1.6.0/EmojiRumble-Windows.zip)，在启动器源码目录运行以下命令，将示例路径替换为游戏解压目录。
+使用 Windows x64、PowerShell 和 .NET Framework 4.8 的 C# 编译器和 WPF 程序集。解压 [EmojiRumble Windows 发行包](https://github.com/QiYe0426/EmojiRumble/releases/download/v1.7.1/EmojiRumble-Windows.zip)，保留配套的 PCK 文件，在源码目录运行下列命令，替换示例路径。
 
 ```powershell
 .\build.ps1 -GameDir 'D:\Games\EmojiRumble' -Test
 ```
 
-构建结果为 `dist\PlayDock\PlayDock.exe` 和 `dist\PlayDock-Windows-x64.zip`。测试使用隔离目录和模拟下载，检查安装、校验、游戏库保存与更新，并离屏渲染界面。
+生成 `dist\PlayDock\PlayDock.exe` 和 `dist\PlayDock-Windows-x64.zip`。测试使用隔离目录和模拟下载，检查游戏库、搜索、安装、目录迁移、身份验证和 WPF 界面，并在 `qa` 下生成截图。额外运行 `node --test auth/server.test.mjs` 可验证身份服务。
+
+主界面见 `Shell.xaml` 和 `Shell.cs`，搜索和列表交互见 `Discovery.cs`，首屏仓库和网格布局见 `Featured.cs` 与 `Gallery.cs`，游戏库和图片加载见 `Shelf.cs` 和 `Artwork.cs`，启动菜单与版本检查见 `Play.cs` 和 `UpdateCheck.cs`，设置与游玩记录见 `Settings.cs`。网络与安装逻辑分别位于 `Search.cs`、`Library.cs`、`Locations.cs` 和 `Identity.cs`。

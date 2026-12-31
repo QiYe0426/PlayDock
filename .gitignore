@@ -1,2 +1,5 @@
 /qa/
 /dist/
+identity.json
+.env
+.env.*

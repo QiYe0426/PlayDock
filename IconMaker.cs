@@ -15,7 +15,7 @@ class IconMaker {
                 using(var ctx=shape.RenderOpen()){
                     ctx.PushTransform(new ScaleTransform(n/36.0,n/36.0));
                     ctx.DrawGeometry(new SolidColorBrush(Color.FromRgb(197,250,102)),null,
-                        Geometry.Parse("M2,8 Q2,1 9,1 L26,1 Q33,1 33,8 L33,21 Q33,29 26,29 L12,29 L4,35 L4,26 Q2,24 2,21Z"));
+                        Geometry.Parse("M2 1H33V29H12L2 35Z"));
                     ctx.DrawGeometry(new SolidColorBrush(Color.FromRgb(21,26,29)),null,Geometry.Parse("M13,8 L25,15 L13,22Z"));
                     ctx.Pop();
                 }
